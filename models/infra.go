@@ -125,6 +125,48 @@ type InflowResourcesList struct {
 	Error any `json:"error"`
 }
 
+// NoticeSubject is where infra publishes license notices — trial credit
+// crossing a threshold, credit finished, credit restored, a commercial product
+// detected. It is on the builtin inflow account, the same account (and the same
+// connection) this backend already takes resource signals on. Mirrors
+// models.NoticeSubject in infra.
+const NoticeSubject = "_infra.notice.license"
+
+// Notice codes infra publishes. Mirrors infra's constants.
+const (
+	NoticeProductRegistered = "product.registered"
+	NoticeCreditWarning     = "credit.warning"
+	NoticeCreditExhausted   = "credit.exhausted"
+	NoticeCreditRestored    = "credit.restored"
+)
+
+// NoticeLevel is a notice's severity, as infra sets it: info, warn or error.
+type NoticeLevel string
+
+const (
+	NoticeLevelInfo  NoticeLevel = "info"
+	NoticeLevelWarn  NoticeLevel = "warn"
+	NoticeLevelError NoticeLevel = "error"
+)
+
+// LicenseNotice is one thing infra wants the user told about their license.
+// Mirrors models.LicenseNotice in infra.
+//
+// Message is written by infra and is already correct for the wallet it concerns
+// — in particular it does not offer to wait for a new period on a prepaid
+// product wallet, which never renews. Render it rather than composing text from
+// the numbers, so the wording stays in one place.
+type LicenseNotice struct {
+	Code      string      `json:"code"`
+	Level     NoticeLevel `json:"level"`
+	Title     string      `json:"title"`
+	Message   string      `json:"message"`
+	Products  []string    `json:"products,omitempty"`
+	Gate      LicenseGate `json:"gate"`
+	Cluster   string      `json:"cluster"`
+	CreatedAt int64       `json:"created_at"`
+}
+
 // ResourceSignalSubject is where infra announces that the registered process
 // engine (fractal) list has changed and must be re-read. It lives on the builtin
 // inflow account — the same account this backend already connects with — beside
@@ -159,6 +201,22 @@ type ResourceSignal struct {
 	At        int64        `json:"at"`
 }
 
+// WalletState is one wallet's standing, as reported on the gate. Mirrors
+// models.WalletState in infra.
+type WalletState struct {
+	Action string `json:"action"`
+	// Product is empty for the free wallet.
+	Product   string `json:"product,omitempty"`
+	Prepaid   bool   `json:"prepaid"`
+	Metered   bool   `json:"metered"`
+	Budget    int64  `json:"budget"`
+	Credit    int64  `json:"credit"`
+	Consumed  int64  `json:"consumed"`
+	Percent   int    `json:"percent"`
+	Expire    int64  `json:"expire,omitempty"`
+	Exhausted bool   `json:"exhausted"`
+}
+
 // LicenseGate is infra's answer to "may process engines be used right now",
 // served on GET /inflow/resource and GET /license/gate and carried on a
 // ResourceSignal. Mirrors models.LicenseGate in infra.
@@ -174,5 +232,7 @@ type LicenseGate struct {
 	Consumed int64    `json:"consumed"`
 	Percent  int      `json:"percent"`
 	Expire   int64    `json:"expire,omitempty"`
+	Prepaid  bool     `json:"prepaid"`
+	Wallets  []WalletState `json:"wallets,omitempty"`
 	Upgrade  string   `json:"upgrade,omitempty"`
 }

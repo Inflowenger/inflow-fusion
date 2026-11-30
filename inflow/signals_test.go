@@ -104,3 +104,34 @@ func TestLicenseGateIsRememberedAndCopied(t *testing.T) {
 		t.Error("LicenseGate handed out a reference to internal state")
 	}
 }
+
+func TestLastLicenseNoticeIsNilUntilOneArrives(t *testing.T) {
+	iw := &InflowWire{}
+	if iw.LastLicenseNotice() != nil {
+		t.Error("notice must be nil before any notice is remembered")
+	}
+}
+
+func TestLastLicenseNoticeKeepsNewestAndHandsOutACopy(t *testing.T) {
+	iw := &InflowWire{}
+	older := models.LicenseNotice{
+		Code: models.NoticeCreditWarning, Level: models.NoticeLevelWarn,
+		Message: "older", CreatedAt: 100,
+	}
+	newer := models.LicenseNotice{
+		Code: models.NoticeCreditExhausted, Level: models.NoticeLevelError,
+		Message: "newer", CreatedAt: 200,
+	}
+	iw.rememberLicenseNotice(older)
+	iw.rememberLicenseNotice(newer)
+	iw.rememberLicenseNotice(older) // redelivery must not roll back
+
+	n := iw.LastLicenseNotice()
+	if n == nil || n.Message != "newer" {
+		t.Fatalf("notice = %+v, want the newest", n)
+	}
+	n.Message = "mutated"
+	if got := iw.LastLicenseNotice(); got.Message != "newer" {
+		t.Error("LastLicenseNotice handed out a reference to internal state")
+	}
+}

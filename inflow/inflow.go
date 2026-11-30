@@ -28,6 +28,9 @@ type InflowWire struct {
 	// resourceLimit is the page size every engine-list read uses, so a reload
 	// triggered by an infra signal sees the same list as the one at startup.
 	resourceLimit int
+	// notice is the last license notice infra published, kept so a product
+	// backend can serve it without asking infra again.
+	notice *models.LicenseNotice
 	// license is the gate infra served with the last engine list. See
 	// LicenseGate(); guarded by licenseMu in signals.go.
 	license *models.LicenseGate

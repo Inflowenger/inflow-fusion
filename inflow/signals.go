@@ -160,3 +160,81 @@ func (iw *InflowWire) LicenseLocked() bool {
 	gate := iw.LicenseGate()
 	return gate != nil && gate.Locked
 }
+
+// SubscribeLicenseNotices listens for infra's license notices on the builtin
+// inflow account and keeps the cached gate current from them.
+//
+// This is the cheap half of knowing the license state. Infra embeds the whole
+// gate in every notice it publishes, and it publishes one only when something
+// changed that a user should hear about — a threshold crossed (50/80/95%),
+// credit finished, credit restored, a commercial product detected. So a handful
+// of messages per window keeps LicenseGate() fresh with no HTTP polling at all,
+// and without the request-per-run that reading infra on every dispatch would
+// cost.
+//
+// It is deliberately separate from SubscribeResourceSignals. A notice is news
+// for the user and must not trigger a pool reload: the warning thresholds do not
+// change which engines are dispatchable, and the two that do (locked, restored)
+// already arrive as resource signals in their own right. Reloading here as well
+// would run the liveness probe over the whole pool for a 50%-used banner.
+//
+// Best effort, like the resource signals: a backend whose NATS connection is
+// unavailable still works, it just learns the license state from HTTP instead.
+func (iw *InflowWire) SubscribeLicenseNotices() error {
+	con, err := natsHandler.GetInfraNats()
+	if err != nil {
+		return err
+	}
+	_, err = con.Subscribe(models.NoticeSubject, func(msg *nats.Msg) {
+		n := models.LicenseNotice{}
+		if err := sonic.Unmarshal(msg.Data, &n); err != nil {
+			iw.GetLogger().Warn("license notice: unreadable payload", "subject", msg.Subject, "error", err.Error())
+			return
+		}
+		// The gate travels inside the notice, so this is a free refresh of the
+		// numbers a caller reads from LicenseGate() — no request to infra.
+		gate := n.Gate
+		iw.rememberLicenseGate(&gate)
+		iw.rememberLicenseNotice(n)
+		iw.GetLogger().Info("license notice from infra",
+			"code", n.Code, "level", string(n.Level), "message", n.Message)
+	})
+	if err != nil {
+		return err
+	}
+	iw.GetLogger().Info("listening for infra license notices", "subject", models.NoticeSubject)
+	return nil
+}
+
+// noticeMu guards the last notice. It is separate from licenseMu so reading the
+// gate on a dispatch path never waits on a notice write.
+var noticeMu sync.RWMutex
+
+func (iw *InflowWire) rememberLicenseNotice(n models.LicenseNotice) {
+	noticeMu.Lock()
+	defer noticeMu.Unlock()
+	// Keep the newest. Notices are rare, but a reconnect can redeliver and an
+	// older one must not overwrite a newer one.
+	if iw.notice != nil && iw.notice.CreatedAt > n.CreatedAt {
+		return
+	}
+	iw.notice = &n
+}
+
+// LastLicenseNotice is the most recent license notice this backend has heard,
+// or nil when none has arrived. A copy, so a caller cannot mutate the cache.
+//
+// It is what a product backend should serve to its own front end: the message is
+// already written for the wallet it concerns, so a banner needs no text of its
+// own. Nil means nothing has been announced — which for a plain FloMorphic
+// install is the normal, permanent state, since an unmetered license produces no
+// notices at all.
+func (iw *InflowWire) LastLicenseNotice() *models.LicenseNotice {
+	noticeMu.RLock()
+	defer noticeMu.RUnlock()
+	if iw.notice == nil {
+		return nil
+	}
+	n := *iw.notice
+	return &n
+}

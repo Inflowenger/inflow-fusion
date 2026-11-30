@@ -58,6 +58,12 @@ func InitBackend(opts ...func(*InflowWire)) error {
 	if serr := inflow.SubscribeResourceSignals(); serr != nil {
 		inflow.GetLogger().Warn("infra resource signals unavailable; resource changes will not be picked up automatically", "error", serr.Error())
 	}
+	// License notices carry the gate with them, so this keeps LicenseGate() and
+	// LastLicenseNotice() current without polling infra. Also not fatal: without
+	// it the license state is only as fresh as the last engine-list read.
+	if serr := inflow.SubscribeLicenseNotices(); serr != nil {
+		inflow.GetLogger().Warn("infra license notices unavailable; license state will only refresh on an engine-list read", "error", serr.Error())
+	}
 	return err
 }
 
